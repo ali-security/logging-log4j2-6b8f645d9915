@@ -16,14 +16,7 @@
 name: "CodeQL"
 
 on:
-  push:
-    branches: [ release-2.x ]
-    # TODO: add master branch if build can be more generic
-  pull_request:
-    # The branches below must be a subset of the branches above
-    branches: [ release-2.x ]
-  schedule:
-    - cron: '32 12 * * 5'
+  workflow_dispatch:
 
 jobs:
   analyze:

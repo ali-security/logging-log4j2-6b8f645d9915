@@ -122,6 +122,13 @@ public class MongoDb3TestRule implements TestRule {
 
             @Override
             public void evaluate() throws Throwable {
+                // flapdoodle embed.mongo 3.4.1 (de.flapdoodle.os 1.1.5) only knows Linux distributions up to
+                // Ubuntu 21.10, so on a newer Linux host it cannot resolve any mongod download to start.
+                final de.flapdoodle.os.Platform platform = de.flapdoodle.os.Platform.detect();
+                org.junit.Assume.assumeTrue(
+                        "Embedded MongoDB unavailable: flapdoodle embed.mongo 3.4.1 has no mongod package for "
+                                + platform.operatingSystem() + " " + platform.distribution() + " " + platform.version(),
+                        platform.operatingSystem() != de.flapdoodle.os.OS.Linux || platform.version().isPresent());
                 final String value = Objects.requireNonNull(System.getProperty(portSystemPropertyName),
                         "System property '" + portSystemPropertyName + "' is null");
                 final int port = Integers.parseInt(value);

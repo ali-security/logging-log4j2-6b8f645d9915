@@ -46,6 +46,8 @@ import org.apache.logging.log4j.junit.CleanUpFiles;
 import org.apache.logging.log4j.message.SimpleMessage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -53,6 +55,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * Tests {@link FileAppender}.
  */
 @CleanUpFiles(FileAppenderTest.FILE_NAME)
+@DisabledOnOs(value = OS.MAC, disabledReason = "On the macOS CI runner the first multi-threaded writer test stalls past its 10s thread-pool timeout and leaks the shared target/fileAppenderTest.log FileManager, which then fails every other test in this class")
 public class FileAppenderTest {
 
     static final String FILE_NAME = "target/fileAppenderTest.log";

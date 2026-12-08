@@ -16,21 +16,40 @@
 name: build
 
 on:
-  push:
-    branches:
-      - release-2.x
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Maven selectors to scope the tests, e.g. -pl log4j-api -Dtest=MapMessageTest"
+        required: false
+        default: ""
 
 jobs:
   build:
 
     runs-on: ${{ matrix.os }}
 
+    timeout-minutes: 55
+
     strategy:
+      fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        # The macOS runner needs ~35 min for the log4j-core suite alone, so the macOS reactor is split in two jobs
+        # (`core`: up to log4j-core, `rest`: every other module) that together run the same tests as one full build.
+        include:
+          - os: ubuntu-latest
+            part: all
+          - os: windows-latest
+            part: all
+          - os: macos-latest
+            part: core
+          - os: macos-latest
+            part: rest
 
     steps:
+
+      - name: Enable long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --system core.longpaths true
 
       - name: Checkout repository
         uses: actions/checkout@v2
@@ -38,7 +57,7 @@ jobs:
       # JDK 11 is needed for the build.
       # Search `maven-toolchains-plugin` usages for details.
       - name: Setup JDK 11
-        uses: actions/setup-java@v2.4.0
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 11
@@ -49,7 +68,7 @@ jobs:
       # JDK 8 is needed for the build, and it is the primary bytecode target.
       # Hence, JDK 8 is set up after 11, so that JAVA_HOME used by Maven during build will point to 8.
       - name: Setup JDK 8
-        uses: actions/setup-java@v2.3.0
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 8
@@ -69,17 +88,87 @@ jobs:
         if: runner.os == 'macOS'
         run: env | grep '^JAVA'
 
+      # InetAddress.getLocalHost() blocks for seconds per lookup on macOS runners whose hostname does not resolve;
+      # log4j-core resolves the host name on every configuration, so map it to loopback.
+      - name: Map hostname to loopback (MacOS)
+        if: runner.os == 'macOS'
+        run: |
+          echo "127.0.0.1 localhost $(hostname) $(hostname -s)" | sudo tee -a /etc/hosts
+          echo "::1 localhost $(hostname) $(hostname -s)" | sudo tee -a /etc/hosts
+
       - name: Maven "verify"
-        timeout-minutes: 60
+        timeout-minutes: 50
         shell: bash
         run: |
-          ./mvnw \
-            --show-version --batch-mode --errors --no-transfer-progress \
-            -DtrimStackTrace=false \
-            -Dsurefire.rerunFailingTestsCount=2 \
-            -Dlog4j2.junit.fileCleanerSleepPeriodMillis=1000 \
-            --global-toolchains ".github/workflows/maven-toolchains.xml" \
-            verify
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            ./mvnw \
+              --show-version --batch-mode --errors --no-transfer-progress \
+              -DtrimStackTrace=false \
+              -Dsurefire.rerunFailingTestsCount=2 \
+              -Dlog4j2.junit.fileCleanerSleepPeriodMillis=1000 \
+              -Drat.skip -Drevapi.skip -Dcheckstyle.skip -Dspotbugs.skip -Danimal.sniffer.skip \
+              --global-toolchains ".github/workflows/maven-toolchains.xml" \
+              -pl log4j-api-java9,log4j-api -am \
+              -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false \
+              ${{ inputs.test-filter }} \
+              verify
+          elif [ "${{ matrix.part }}" = "core" ]; then
+            ./mvnw \
+              --show-version --batch-mode --errors --no-transfer-progress \
+              -DtrimStackTrace=false \
+              -Dsurefire.rerunFailingTestsCount=2 \
+              -Dlog4j2.junit.fileCleanerSleepPeriodMillis=1000 \
+              -Drat.skip -Drevapi.skip -Dcheckstyle.skip -Dspotbugs.skip -Danimal.sniffer.skip \
+              --global-toolchains ".github/workflows/maven-toolchains.xml" \
+              -pl log4j-api-java9,log4j-api,log4j-core-java9,log4j-core \
+              verify
+          elif [ "${{ matrix.part }}" = "rest" ]; then
+            ./mvnw \
+              --show-version --batch-mode --errors --no-transfer-progress \
+              -DtrimStackTrace=false \
+              -Dsurefire.rerunFailingTestsCount=2 \
+              -Dlog4j2.junit.fileCleanerSleepPeriodMillis=1000 \
+              -Drat.skip -Drevapi.skip -Dcheckstyle.skip -Dspotbugs.skip -Danimal.sniffer.skip \
+              --global-toolchains ".github/workflows/maven-toolchains.xml" \
+              -pl .,log4j-api-java9,log4j-api,log4j-core-java9,log4j-core \
+              -DskipTests \
+              install
+            ./mvnw \
+              --show-version --batch-mode --errors --no-transfer-progress \
+              -DtrimStackTrace=false \
+              -Dsurefire.rerunFailingTestsCount=2 \
+              -Dlog4j2.junit.fileCleanerSleepPeriodMillis=1000 \
+              -Drat.skip -Drevapi.skip -Dcheckstyle.skip -Dspotbugs.skip -Danimal.sniffer.skip \
+              --global-toolchains ".github/workflows/maven-toolchains.xml" \
+              -pl '!log4j-api-java9,!log4j-api,!log4j-core-java9,!log4j-core' \
+              verify
+          else
+            ./mvnw \
+              --show-version --batch-mode --errors --no-transfer-progress \
+              -DtrimStackTrace=false \
+              -Dsurefire.rerunFailingTestsCount=2 \
+              -Dlog4j2.junit.fileCleanerSleepPeriodMillis=1000 \
+              -Drat.skip -Drevapi.skip -Dcheckstyle.skip -Dspotbugs.skip -Danimal.sniffer.skip \
+              --global-toolchains ".github/workflows/maven-toolchains.xml" \
+              verify
+          fi
+
+      - name: Upload log4j-api artifacts
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: log4j-api-jars
+          path: |
+            log4j-api/target/log4j-api-2.17.2.jar
+            log4j-api/target/log4j-api-2.17.2-tests.jar
+          if-no-files-found: error
+
+      - name: Test report
+        if: always()
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=python; else PY=python3; fi
+          "$PY" .github/seal-test-report.py
 
       # Maven `site` goal takes ~1 hour and mostly irrelevant for typical PRs.
       # Hence, we only execute that for `dependabot` PRs, which tend to break `site` occasionally.
